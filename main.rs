@@ -1,5 +1,6 @@
 mod gotify;
 mod types;
+mod utils;
 
 use anyhow::Result;
 

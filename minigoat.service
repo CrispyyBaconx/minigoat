@@ -1,0 +1,12 @@
+[Unit]
+Description=Minigoat Gotify desktop client
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.cargo/bin/minigoat
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

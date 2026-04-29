@@ -1,4 +1,4 @@
-use crate::types::Config;
+use crate::{gotify, setup, types::Config};
 use anyhow::{anyhow, Result};
 use log::debug;
 use std::{
@@ -51,6 +51,28 @@ pub fn load_config(config_dir: &Path) -> Result<Config> {
 
     let config_data = fs::read_to_string(config_path)?;
     Ok(serde_json::from_str(&config_data)?)
+}
+
+pub async fn init_config() -> Result<Config> {
+    let (config_dir, _) = get_app_paths();
+    let mut config = load_config(&config_dir)?;
+    config.start_on_boot = is_autostart_enabled().unwrap_or(false);
+
+    if config.server_url.is_none() || config.client_token.is_none() {
+        let credentials = setup::get_setup_credentials()
+            .await
+            .ok_or_else(|| anyhow!("Gotify setup cancelled"))?;
+
+        let server_url = gotify::normalize_server_url(&credentials.server_url)?;
+        gotify::validate_credentials(&server_url, &credentials.client_token).await?;
+
+        config.server_url = Some(server_url);
+        config.client_token = Some(credentials.client_token);
+        config.last_message_id = None;
+        save_config(&config, &config_dir)?;
+    }
+
+    Ok(config)
 }
 
 #[cfg(windows)]

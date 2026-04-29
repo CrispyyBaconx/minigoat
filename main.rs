@@ -1,4 +1,5 @@
 mod gotify;
+mod setup;
 mod types;
 mod utils;
 

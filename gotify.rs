@@ -1,6 +1,20 @@
-use anyhow::{anyhow, Result};
+use crate::{
+    toast,
+    types::{AppState, GotifyMessage, NotificationMessage},
+    utils::{get_app_config_dir, save_config},
+};
+use anyhow::{Result, anyhow};
+use futures_util::StreamExt;
+use log::{debug, error, info};
 use reqwest::Client;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Mutex;
+use tokio::time;
+use tokio_tungstenite::{connect_async, tungstenite::protocol::Message as WsMessage};
 use url::Url;
+
+const RECONNECT_DELAY: Duration = Duration::from_secs(5);
 
 pub fn normalize_server_url(input: &str) -> Result<String> {
     let trimmed = input.trim();
@@ -69,6 +83,89 @@ pub async fn validate_credentials(server_url: &str, client_token: &str) -> Resul
     }
 
     Ok(())
+}
+
+async fn process_stream_text(app_state: &Arc<Mutex<AppState>>, text: &str) -> Result<()> {
+    let message: GotifyMessage = serde_json::from_str(text)?;
+    let notification = NotificationMessage::from_gotify(&message);
+
+    if let Err(e) = toast::show_notification(&notification) {
+        error!("Failed to show notification: {e}");
+    }
+
+    let config_dir = get_app_config_dir();
+    let mut state = app_state.lock().await;
+    state.config.last_message_id = Some(message.id);
+    save_config(&state.config, &config_dir)?;
+
+    Ok(())
+}
+
+pub async fn consume_message_feed(app_state: Arc<Mutex<AppState>>) -> Result<()> {
+    loop {
+        let (server_url, client_token) = {
+            let state = app_state.lock().await;
+            let server_url = state
+                .config
+                .server_url
+                .clone()
+                .ok_or_else(|| anyhow!("missing Gotify server URL"))?;
+            let client_token = state
+                .config
+                .client_token
+                .clone()
+                .ok_or_else(|| anyhow!("missing Gotify client token"))?;
+            (server_url, client_token)
+        };
+
+        let stream_url = build_stream_url(&server_url, &client_token)?;
+        info!("Connecting to Gotify stream");
+
+        match connect_async(&stream_url).await {
+            Ok((mut stream, _)) => {
+                info!("Connected to Gotify stream");
+
+                while let Some(message) = stream.next().await {
+                    match message {
+                        Ok(WsMessage::Text(text)) => {
+                            if let Err(e) = process_stream_text(&app_state, text.as_ref()).await {
+                                error!("Failed to process Gotify message: {e}");
+                            }
+                        }
+                        Ok(WsMessage::Binary(binary)) => match String::from_utf8(binary.to_vec()) {
+                            Ok(text) => {
+                                if let Err(e) = process_stream_text(&app_state, &text).await {
+                                    error!("Failed to process Gotify binary message: {e}");
+                                }
+                            }
+                            Err(e) => debug!("Ignoring non-UTF8 binary WebSocket message: {e}"),
+                        },
+                        Ok(WsMessage::Ping(_)) | Ok(WsMessage::Pong(_)) => {}
+                        Ok(WsMessage::Close(close)) => {
+                            info!("Gotify stream closed: {:?}", close);
+                            break;
+                        }
+                        Ok(WsMessage::Frame(frame)) => {
+                            debug!("Received raw WebSocket frame: {:?}", frame);
+                        }
+                        Err(e) => {
+                            error!("Gotify stream error: {e}");
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                error!("Failed to connect to Gotify stream: {e}");
+            }
+        }
+
+        info!(
+            "Reconnecting to Gotify stream in {} seconds",
+            RECONNECT_DELAY.as_secs()
+        );
+        time::sleep(RECONNECT_DELAY).await;
+    }
 }
 
 #[cfg(test)]

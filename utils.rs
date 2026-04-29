@@ -1,5 +1,5 @@
 use crate::{gotify, setup, types::Config};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use log::debug;
 use std::{
     fs,
@@ -77,13 +77,21 @@ pub async fn init_config() -> Result<Config> {
 
 #[cfg(windows)]
 pub fn is_autostart_enabled() -> Result<bool> {
-    let auto_launch = AutoLaunch::new("Minigoat", std::env::current_exe()?.to_str().unwrap(), &[""]);
+    let auto_launch = AutoLaunch::new(
+        "Minigoat",
+        std::env::current_exe()?.to_str().unwrap(),
+        &[""],
+    );
     Ok(auto_launch.is_enabled()?)
 }
 
 #[cfg(windows)]
 pub fn set_autostart_enabled(enabled: bool) -> Result<()> {
-    let auto_launch = AutoLaunch::new("Minigoat", std::env::current_exe()?.to_str().unwrap(), &[""]);
+    let auto_launch = AutoLaunch::new(
+        "Minigoat",
+        std::env::current_exe()?.to_str().unwrap(),
+        &[""],
+    );
     match (enabled, auto_launch.is_enabled()?) {
         (true, false) => auto_launch.enable()?,
         (false, true) => auto_launch.disable()?,
@@ -104,7 +112,11 @@ pub fn is_autostart_enabled() -> Result<bool> {
         Ok(output) => {
             let status = String::from_utf8_lossy(&output.stdout);
             let is_enabled = status.trim() == "enabled";
-            debug!("systemd service status: {} (enabled={})", status.trim(), is_enabled);
+            debug!(
+                "systemd service status: {} (enabled={})",
+                status.trim(),
+                is_enabled
+            );
             Ok(is_enabled)
         }
         Err(e) => {
@@ -165,7 +177,10 @@ mod tests {
         save_config(&config, dir.path()).unwrap();
         let loaded = load_config(dir.path()).unwrap();
 
-        assert_eq!(loaded.server_url.as_deref(), Some("https://push.example.com"));
+        assert_eq!(
+            loaded.server_url.as_deref(),
+            Some("https://push.example.com")
+        );
         assert_eq!(loaded.client_token.as_deref(), Some("CTOKEN"));
         assert!(loaded.start_on_boot);
         assert_eq!(loaded.last_message_id, Some(42));
